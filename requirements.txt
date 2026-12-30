@@ -1,0 +1,7 @@
+streamlit
+pikepdf
+pdfplumber
+pypdfium2
+reportlab
+numpy
+pillow
