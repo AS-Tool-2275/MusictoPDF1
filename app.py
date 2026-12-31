@@ -1,37 +1,58 @@
 import io
 import streamlit as st
-from PIL import Image
-import core
+from PIL import Image, ImageOps, ImageSequence
+import core, scan
 
 st.set_page_config(page_title='ScoreFlow 2027', layout='wide')
 st.title('ScoreFlow 2027')
-up = st.file_uploader('Sheet nhạc (PDF hoặc ảnh)', type=['pdf', 'png', 'jpg', 'jpeg'])
+up = st.file_uploader('Sheet nhạc: PDF hoặc ảnh', type=['pdf', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'webp'])
 if not up: st.stop()
-data = up.getvalue()
-if not up.name.lower().endswith('.pdf'):
-    b = io.BytesIO(); Image.open(io.BytesIO(data)).convert('RGB').save(b, 'PDF', resolution=150); data = b.getvalue()
-try:
-    systems, header = core.analyze(data)
-except Exception as e:
-    st.error(f'Không đọc được file: {e}'); st.stop()
-if not systems:
-    st.error('Không tìm thấy dòng nhạc.'); st.stop()
-if not any('pdf' in s for s in systems):
-    st.warning('File quét hoặc ảnh: app chỉ cắt và xếp lại dòng nhạc, không đánh lại lời.')
+
+@st.cache_data(show_spinner='Đang đọc sheet nhạc...')
+def load(data, is_pdf, force_scan):
+    if is_pdf and not force_scan:
+        systems, header = core.analyze(data)
+        if systems: return systems, header, False
+    if is_pdf: pages = core.render(data, 3)
+    else: pages = [ImageOps.exif_transpose(f.copy()).convert('RGB') for f in ImageSequence.Iterator(Image.open(io.BytesIO(data)))]
+    return scan.analyze(pages), [], True
 
 with st.sidebar:
     name = up.name.rsplit('.', 1)[0]
     title = st.text_input('Tên bài', name)
     sub = st.text_input('Phụ đề')
     author = st.text_input('Tác giả')
-    if header: st.caption('Chữ đầu trang trong file gốc: ' + ' | '.join(header))
     maxsize = st.slider('Cỡ lời tối đa (pt)', 24, 44, 36)
     split = st.checkbox('Tách mỗi phiên khúc ra trang riêng')
     per = st.number_input('Số dòng lời mỗi phiên khúc', 1, 4, 2) if split else 0
     blue = st.checkbox('Tô xanh lượt hát thứ hai', True)
+    force = st.checkbox('Đọc như ảnh quét (dùng khi PDF ra sai)')
 
-pdf, size = core.build(systems, title, sub, author, per, maxsize, blue)
-st.success(f'Cỡ lời thực tế: {size:.1f} pt. Hãy dò lại trước khi trình chiếu.')
+try:
+    systems, header, scanned = load(up.getvalue(), up.name.lower().endswith('.pdf'), force)
+    if not systems:
+        st.error('Không tìm thấy khuông nhạc. Hãy dùng file rõ, thẳng và đủ lớn.'); st.stop()
+    if header: st.caption('Chữ đầu trang trong file gốc: ' + ' | '.join(header))
+    if scanned:
+        if scan.lang() != 'vie':
+            st.warning('Máy chủ chưa có OCR tiếng Việt (tesseract-ocr-vie). Lời có thể sai dấu hoặc không đọc được.')
+        table = [{'Dòng nhạc': i+1, 'Dòng lời': j+1, 'Lời (sửa tại đây)': ' '.join(w[0] for w in r)}
+                 for i, s in enumerate(systems) for j, r in enumerate(s['rows'])]
+        if table:
+            st.info('Dò và sửa lời trước khi tải. Hợp âm được giữ trong phần ảnh nhạc.')
+            edited = st.data_editor(table, disabled=['Dòng nhạc', 'Dòng lời'], key=up.name)
+            fixed = [dict(s, rows=list(s['rows'])) for s in systems]
+            for row in edited:
+                i, j = row['Dòng nhạc']-1, row['Dòng lời']-1
+                fixed[i]['rows'][j] = scan.retext(systems[i]['rows'][j], row['Lời (sửa tại đây)'] or '')
+            systems = fixed
+        else:
+            st.warning('Chưa đọc được lời: file xuất giữ nguyên chữ gốc.')
+    pdf, size = core.build(systems, title, sub, author, per, maxsize, blue)
+except Exception as e:
+    st.error('Không xử lý được file này.'); st.exception(e); st.stop()
+
+st.success(f'Cỡ lời: {size:.1f} pt. Hãy dò từng trang trước khi trình chiếu.')
 st.download_button('Tải PDF', pdf, f'{name}_2027.pdf', 'application/pdf')
 for img in core.render(pdf, 1.2):
     st.image(img)

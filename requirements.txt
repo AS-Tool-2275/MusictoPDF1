@@ -5,3 +5,4 @@ pypdfium2
 reportlab
 numpy
 pillow
+pytesseract
