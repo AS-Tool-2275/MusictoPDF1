@@ -22,11 +22,14 @@ with st.sidebar:
     title = st.text_input('Tên bài', name)
     sub = st.text_input('Phụ đề')
     author = st.text_input('Tác giả')
-    maxsize = st.slider('Cỡ lời tối đa (pt)', 24, 44, 36)
     split = st.checkbox('Tách mỗi phiên khúc ra trang riêng')
     per = st.number_input('Số dòng lời mỗi phiên khúc', 1, 4, 2) if split else 0
     blue = st.checkbox('Tô xanh lượt hát thứ hai', True)
     force = st.checkbox('Đọc như ảnh quét (dùng khi PDF ra sai)')
+
+c1, c2 = st.columns(2)
+music = c1.slider('Cỡ dòng nhạc + nốt (%)', 50, 100, 100, 5)
+textsize = c2.slider('Cỡ chữ lời (pt)', 18, 54, 34)
 
 try:
     systems, header, scanned = load(up.getvalue(), up.name.lower().endswith('.pdf'), force)
@@ -48,11 +51,18 @@ try:
             systems = fixed
         else:
             st.warning('Chưa đọc được lời: file xuất giữ nguyên chữ gốc.')
-    pdf, size = core.build(systems, title, sub, author, per, maxsize, blue)
+    pdf, size = core.build(systems, title, sub, author, per, textsize, blue, music/100)
 except Exception as e:
     st.error('Không xử lý được file này.'); st.exception(e); st.stop()
 
-st.success(f'Cỡ lời: {size:.1f} pt. Hãy dò từng trang trước khi trình chiếu.')
+pages = core.render(pdf, 1.2)
+m1, m2, m3 = st.columns(3)
+m1.metric('Cỡ chữ thực tế', f'{size:.1f} pt')
+m2.metric('Cỡ dòng nhạc', f'{music}%')
+m3.metric('Số trang', len(pages))
+if size < textsize-.5:
+    st.warning(f'Chữ {textsize} pt không vừa trang nên đã giảm còn {size:.1f} pt. Giảm cỡ dòng nhạc hoặc tách phiên khúc nếu bị tràn chiều cao.')
 st.download_button('Tải PDF', pdf, f'{name}_2027.pdf', 'application/pdf')
-for img in core.render(pdf, 1.2):
-    st.image(img)
+st.subheader('Xem trước')
+for n, img in enumerate(pages, 1):
+    st.image(img, caption=f'Trang {n}/{len(pages)}', width=900)

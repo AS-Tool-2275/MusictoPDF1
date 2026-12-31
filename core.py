@@ -83,13 +83,15 @@ def analyze(data):
             if found and n == 0: header += [' '.join(w[0] for w in ws) for t, b, ws in lines if b < found[0][0]]
             for i, (t, b, x0, x1) in enumerate(found):
                 nxt = found[i+1][0] if i+1 < len(found) else float(page.height)
-                rows, volta = [], []
+                rows, volta, inner = [], [], []
                 for top, bot, ws in lines:
                     nums = all(re.match(r'^\d\.$', w[0]) for w in ws)
                     if nums and t-3 < bot < b: volta += [(w[0], w[1], bot) for w in ws]
+                    elif t+8 < (top+bot)/2 < b-8 and sum(any(ch.isalpha() for ch in w[0]) for w in ws) >= 1: rows.append(ws); inner.append((top, bot))  # khóa đôi: lời giữa hai khuông
                     elif b-3 < (top+bot)/2 < nxt and not nums: rows.append(ws)
                 systems.append({'pdf': buf.getvalue(), 't': t-2, 'b': b+1, 'x0': x0, 'x1': x1,
-                                'ph': float(page.height), 'rows': rows, 'volta': volta})
+                                'ph': float(page.height), 'rows': rows, 'volta': volta,
+                                'cut': (min(a for a, _ in inner)+.5, max(z for _, z in inner)+2.5) if inner else None})
     if sum(bool(s['rows']) for s in systems) < len(systems)/2: return [], []   # không lấy được lời: xử lý như bản quét, tránh mất chữ
     return systems, header
 
@@ -112,20 +114,25 @@ def sections(systems, per):
         if tail: out.append(tail)
     return out
 
-def build(systems, title, sub, author, per=0, maxsize=36, blue=True):
+def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0):
+    """maxsize: cỡ lời mong muốn (pt). music: cỡ dòng nhạc + nốt, 1.0 = vừa khít chiều ngang."""
     vec = [s for s in systems if 'pdf' in s]
     if vec:
         x0 = min(s['x0'] for s in vec); k = (W-2*M)/(max(s['x1'] for s in vec)-x0)
     else:
         k = (W-2*M)/max(s['img'].width for s in systems); x0 = 0
-    px = lambda x: M+(x-x0)*k
+    span = (max(s['x1'] for s in vec)-x0) if vec else max(s['img'].width for s in systems)
+    k *= music
+    ox = (W-span*k)/2
+    px = lambda x: ox+(x-x0)*k
     fit = [(W-2*M)/(sum(sw(w[0], 'B', 1) for w in r)+.22*len(r)) for s in systems for r in s['rows'] if r]
     size = min([maxsize]+fit); lh = size*1.05
     def height(s, rows):
         if 'img' in s: return s['img'].height*k+len(rows)*lh+2
-        return (s['b']-s['t'])*k+len(rows)*lh+2
+        c0, c1 = s['cut'] or (0, 0)
+        return (s['b']-s['t']-(c1-c0))*k+len(rows)*lh+(6 if s['cut'] else 2)
     if maxsize > 14 and any(height(s, r) > H-66 for sec in sections(systems, per) for s, r in sec):
-        return build(systems, title, sub, author, per, size-1, blue)
+        return build(systems, title, sub, author, per, size-1, blue, music)
     pages = []
     for sec in sections(systems, per):
         cur, used = [], (60 if not pages else 0)
@@ -134,6 +141,7 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True):
             if cur and used+h > H-6: pages.append(cur); cur, used = [], 0
             cur.append((s, rows, h)); used += h
         if cur: pages.append(cur)
+    all_it = all(w[3] for s in systems for r in s['rows'] for w in r)
     text = io.BytesIO(); c = canvas.Canvas(text, pagesize=(W, H)); placed = []
     for n, items in enumerate(pages):
         head = 60 if n == 0 else 0
@@ -147,13 +155,16 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True):
         for s, rows, h in items:
             if 'img' in s:
                 im = s['img']; ih = min(im.height*k, H-66); w = im.width*ih/im.height
-                c.drawImage(ImageReader(im), M, y-ih, w, ih)
+                c.drawImage(ImageReader(im), ox, y-ih, w, ih)
                 yy = y-ih-size*.9
             else:
-                put.append((s, y))
-                c.setFillGray(0); c.setFont('B', 20)
-                for t, x, bot in s['volta']: c.drawString(px(x), y-(bot-3-s['t'])*k, t)
-                yy = y-(s['b']-s['t'])*k-size*.9
+                c0, c1 = s['cut'] or (s['b'], s['b'])
+                put.append((s, y, s['t'], c0))
+                low = y-(c0-s['t'])*k-len(rows)*lh-4       # mép trên khuông dưới
+                if s['cut']: put.append((s, low, c1, s['b']))
+                c.setFillGray(0); c.setFont('B', 20*music)
+                for t, x, bot in s['volta']: c.drawString(px(x), (low-(bot-3-c1)*k) if s['cut'] and bot > c1 else y-(bot-3-s['t'])*k, t)
+                yy = y-(c0-s['t'])*k-size*.85
             if True:
                 for j, row in enumerate(rows):
                     fn = ['I' if w[3] else 'B' for w in row]
@@ -163,7 +174,7 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True):
                     lim = W-M
                     for i in reversed(range(len(xs))): xs[i] = min(xs[i], lim-wd[i]); lim = xs[i]-size*.2
                     for w, f, x in zip(row, fn, xs):
-                        c.setFillColorRGB(0, 0, .62 if blue and (w[3] or j % 2) else 0)
+                        c.setFillColorRGB(0, 0, .62 if blue and (j % 2 or (w[3] and not all_it)) else 0)
                         c.setFont(f, size); c.drawString(x, yy, w[0])
                     yy -= lh
             y -= h+gap
@@ -172,14 +183,14 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True):
     out = pikepdf.open(io.BytesIO(text.getvalue())); forms = {}; keepalive = []
     for page, put in zip(out.pages, placed):
         cmd = ''
-        for s, y in put:
+        for s, y, a, z in put:
             key = id(s['pdf'])
             if key not in forms:
                 m = pikepdf.open(io.BytesIO(s['pdf'])); keepalive.append(m)
                 forms[key] = out.copy_foreign(m.pages[0].as_form_xobject())
             name = page.add_resource(forms[key], pikepdf.Name.XObject)
-            cmd += (f"q 0 {y-(s['b']-s['t'])*k:.2f} {W} {(s['b']-s['t'])*k:.2f} re W n {k:.5f} 0 0 {k:.5f} "
-                    f"{M-x0*k:.2f} {y-(s['ph']-s['t'])*k:.2f} cm {name} Do Q\n")
+            cmd += (f"q 0 {y-(z-a)*k:.2f} {W} {(z-a)*k:.2f} re W n {k:.5f} 0 0 {k:.5f} "
+                    f"{ox-x0*k:.2f} {y-(s['ph']-a)*k:.2f} cm {name} Do Q\n")
         if cmd: page.contents_add(cmd.encode(), prepend=True)
     res = io.BytesIO(); out.save(res)
     return res.getvalue(), size
