@@ -6,6 +6,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.utils import ImageReader
 from vni import uni
+import align
 
 def _font(n):
     here = Path(__file__).parent
@@ -115,24 +116,42 @@ def sections(systems, per):
     return out
 
 def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0):
-    """maxsize: cỡ lời mong muốn (pt). music: cỡ dòng nhạc + nốt, 1.0 = vừa khít chiều ngang."""
+    """maxsize: cỡ chữ lời (pt). music: cỡ nốt, 1.0 = lớn nhất; khoảng cách nốt tự giãn theo lời."""
     vec = [s for s in systems if 'pdf' in s]
-    if vec:
-        x0 = min(s['x0'] for s in vec); k = (W-2*M)/(max(s['x1'] for s in vec)-x0)
-    else:
-        k = (W-2*M)/max(s['img'].width for s in systems); x0 = 0
-    span = (max(s['x1'] for s in vec)-x0) if vec else max(s['img'].width for s in systems)
-    k *= music
-    ox = (W-span*k)/2
-    px = lambda x: ox+(x-x0)*k
-    fit = [(W-2*M)/(sum(sw(w[0], 'B', 1) for w in r)+.22*len(r)) for s in systems for r in s['rows'] if r]
-    size = min([maxsize]+fit); lh = size*1.05
+    X0 = min(s['x0'] for s in vec) if vec else 0
+    X1 = max(s['x1'] for s in vec) if vec else max(s['img'].width for s in systems)
+    avail = W-2*M
+    k = avail/(X1-X0)*music
+    tol = .016*(X1-X0)
+    font = lambda w: 'I' if w[3] else 'B'
+    width = lambda w, size: sw(w[0], font(w), size)
+    cols = [align.columns(s['rows'], tol) for s in systems]
+    size = float(maxsize)
+    while True:
+        sol = [align.solve(c, X0, X1, k, M, size, width) if c else None for c in cols]
+        worst = max([x[1] for x in sol if x] or [0])
+        tall = any(((s['img'].height if 'img' in s else s['b']-s['t']-((s['cut'][1]-s['cut'][0]) if s['cut'] else 0))*k
+                    + len(s['rows'])*size*1.05) > H-66 for s in systems)
+        if (worst <= avail and not tall) or size <= 12: break
+        size -= .5
+    lh = size*1.05
+    profs = {}
+    def layout(i):
+        s = systems[i]
+        if 'img' in s:
+            q = 1.0; prof = (np.array(s['img']) < 170).sum(0)
+        else:
+            q = 4.0
+            if id(s['pdf']) not in profs: profs[id(s['pdf'])] = np.array(render(s['pdf'], q)[0].convert('L')) < 170
+            prof = profs[id(s['pdf'])][int(s['t']*q):int(s['b']*q)].sum(0)
+        if not cols[i]:
+            return [(X0, X1, M+(avail-(X1-X0)*k)/2, (X1-X0)*k)], lambda x: M+(x-X0)*k, []
+        return align.warp(cols[i], sol[i], X0, X1, k, M, avail, prof, q, tol)
+    index = {id(s): i for i, s in enumerate(systems)}
     def height(s, rows):
         if 'img' in s: return s['img'].height*k+len(rows)*lh+2
         c0, c1 = s['cut'] or (0, 0)
         return (s['b']-s['t']-(c1-c0))*k+len(rows)*lh+(6 if s['cut'] else 2)
-    if maxsize > 14 and any(height(s, r) > H-66 for sec in sections(systems, per) for s, r in sec):
-        return build(systems, title, sub, author, per, size-1, blue, music)
     pages = []
     for sec in sections(systems, per):
         cur, used = [], (60 if not pages else 0)
@@ -153,44 +172,47 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0):
             c.setFont('I', 17); c.drawCentredString(W/2, y-50, sub)
             c.setFont('B', 17); c.drawRightString(W-M, y-30, author); y -= head
         for s, rows, h in items:
+            i = index[id(s)]; parts, f, pos = layout(i)
+            at = {id(w): p for (_, m), p in zip(cols[i], pos) for w in m.values()}
             if 'img' in s:
-                im = s['img']; ih = min(im.height*k, H-66); w = im.width*ih/im.height
-                c.drawImage(ImageReader(im), ox, y-ih, w, ih)
+                im = s['img']; ih = im.height*k
+                for a, b, x, w in parts:
+                    a, b = int(a), max(int(round(b)), int(a)+1)
+                    if w > 0: c.drawImage(ImageReader(im.crop((a, 0, min(b, im.width), im.height))), x, y-ih, w+.15, ih)
                 yy = y-ih-size*.9
             else:
                 c0, c1 = s['cut'] or (s['b'], s['b'])
-                put.append((s, y, s['t'], c0))
-                low = y-(c0-s['t'])*k-len(rows)*lh-4       # mép trên khuông dưới
-                if s['cut']: put.append((s, low, c1, s['b']))
+                low = y-(c0-s['t'])*k-len(rows)*lh-4
+                put.append((s, y, s['t'], c0, parts))
+                if s['cut']: put.append((s, low, c1, s['b'], parts))
                 c.setFillGray(0); c.setFont('B', 20*music)
-                for t, x, bot in s['volta']: c.drawString(px(x), (low-(bot-3-c1)*k) if s['cut'] and bot > c1 else y-(bot-3-s['t'])*k, t)
+                for t, x, bot in s['volta']:
+                    c.drawString(f(x), (low-(bot-3-c1)*k) if s['cut'] and bot > c1 else y-(bot-3-s['t'])*k, t)
                 yy = y-(c0-s['t'])*k-size*.85
-            if True:
-                for j, row in enumerate(rows):
-                    fn = ['I' if w[3] else 'B' for w in row]
-                    wd = [sw(w[0], f, size) for w, f in zip(row, fn)]
-                    xs = [px((w[1]+w[2])/2)-d/2 for w, d in zip(row, wd)]
-                    for i in range(len(xs)): xs[i] = max(xs[i], M if not i else xs[i-1]+wd[i-1]+size*.2)
-                    lim = W-M
-                    for i in reversed(range(len(xs))): xs[i] = min(xs[i], lim-wd[i]); lim = xs[i]-size*.2
-                    for w, f, x in zip(row, fn, xs):
-                        c.setFillColorRGB(0, 0, .62 if blue and (j % 2 or (w[3] and not all_it)) else 0)
-                        c.setFont(f, size); c.drawString(x, yy, w[0])
-                    yy -= lh
+            for j, row in enumerate(rows):
+                for wd in row:
+                    c.setFillColorRGB(0, 0, .62 if blue and (j % 2 or (wd[3] and not all_it)) else 0)
+                    c.setFont(font(wd), size)
+                    p = at.get(id(wd), f((wd[1]+wd[2])/2))
+                    c.drawCentredString(p, yy, wd[0])
+                yy -= lh
             y -= h+gap
         placed.append(put); c.showPage()
     c.save()
     out = pikepdf.open(io.BytesIO(text.getvalue())); forms = {}; keepalive = []
     for page, put in zip(out.pages, placed):
-        cmd = ''
-        for s, y, a, z in put:
+        cmd = []
+        for s, y, a, z, parts in put:
             key = id(s['pdf'])
             if key not in forms:
                 m = pikepdf.open(io.BytesIO(s['pdf'])); keepalive.append(m)
                 forms[key] = out.copy_foreign(m.pages[0].as_form_xobject())
             name = page.add_resource(forms[key], pikepdf.Name.XObject)
-            cmd += (f"q 0 {y-(z-a)*k:.2f} {W} {(z-a)*k:.2f} re W n {k:.5f} 0 0 {k:.5f} "
-                    f"{ox-x0*k:.2f} {y-(s['ph']-a)*k:.2f} cm {name} Do Q\n")
-        if cmd: page.contents_add(cmd.encode(), prepend=True)
+            for sa, sb, x, w in parts:
+                if sb-sa < .01 or w <= 0: continue
+                sx = w/(sb-sa)
+                cmd.append(f"q {x:.2f} {y-(z-a)*k:.2f} {w+.12:.2f} {(z-a)*k:.2f} re W n {sx:.5f} 0 0 {k:.5f} "
+                           f"{x-sa*sx:.2f} {y-(s['ph']-a)*k:.2f} cm {name} Do Q\n")
+        if cmd: page.contents_add(''.join(cmd).encode(), prepend=True)
     res = io.BytesIO(); out.save(res)
     return res.getvalue(), size
