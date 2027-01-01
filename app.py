@@ -43,22 +43,15 @@ try:
     for sy in systems:
         span = sy['img'].width if 'img' in sy else sy['x1']-sy['x0']
         info.append(core.align.slot_text(sy['rows'], .016*span))
-    table = [{'Dòng nhạc': i+1, 'Dòng lời': j+1, 'Lời (sửa tại đây)': t}
+    table = [{'_id': f'{i}.{j}', 'Dòng nhạc': i+1, 'Dòng lời': j+1, 'Lời (sửa tại đây)': t}
              for i, (texts, _) in enumerate(info) for j, t in enumerate(texts)]
     with st.expander('Sửa lời và vị trí chữ theo nốt', expanded=scanned):
-        st.caption("Mỗi ô cách nhau bằng dấu cách ứng với một nốt, '_' là nốt trống. Muốn dời chữ sang nốt bên cạnh, đổi chỗ chữ với '_'.")
-        edited = st.data_editor(table, disabled=['Dòng nhạc', 'Dòng lời'], key=up.name+str(force))
-    fixed = [dict(s, rows=list(s['rows'])) for s in systems]
-    for row in edited:
-        i, j = row['Dòng nhạc']-1, row['Dòng lời']-1
-        new = row['Lời (sửa tại đây)'] or ''
-        if new == info[i][0][j]: continue
-        words = core.align.from_slots(j, new, info[i][1])
-        if words is None:
-            st.warning(f'Dòng nhạc {i+1}, lời {j+1}: số ô khác số nốt, app tự chia lại vị trí.')
-            words = scan.retext(systems[i]['rows'][j], new.replace('_', ' '))
-        fixed[i]['rows'][j] = words
-    systems = fixed
+        st.caption("Mỗi chữ hoặc '_' ứng với một nốt. Thêm dòng: bấm + ở cuối bảng, nhập số Dòng nhạc và Dòng lời "
+                   "(ví dụ 1.5 để chèn giữa dòng 1 và 2). Xóa dòng: đánh dấu ô bên trái rồi bấm biểu tượng thùng rác. "
+                   "Muốn chừa một dòng trống thì để trống phần lời.")
+        edited = st.data_editor(table, num_rows='dynamic', column_config={'_id': None}, key=up.name+str(force))
+    systems, warns = core.align.apply_table(systems, info, edited)
+    for w in warns: st.warning(w)
     if halved: systems = halve.halve(systems)
     pdf, size = core.build(systems, title, sub, author, per, textsize, blue, music/100)
 except Exception as e:

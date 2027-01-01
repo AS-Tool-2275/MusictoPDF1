@@ -79,3 +79,31 @@ def from_slots(j, text, cols):
     t = text.split()
     if len(t) != len(cols): return None
     return [(w, x-.1, x+.1, c[j][3] if j in c else False) for w, (x, c) in zip(t, cols) if w != '_']
+
+def apply_table(systems, info, table):
+    """Dựng lại dòng lời theo bảng đã sửa: cho phép xóa, thêm, để trống, đổi thứ tự."""
+    orig = {f'{i}.{j}': systems[i]['rows'][j] for i in range(len(systems)) for j in range(len(info[i][0]))}
+    new, warns = [[] for _ in systems], []
+    for n, row in enumerate(table):
+        sn, ln = row.get('Dòng nhạc'), row.get('Dòng lời')
+        text = (row.get('Lời (sửa tại đây)') or '').strip()
+        if sn is None or not 1 <= int(sn) <= len(systems):
+            if text or sn is not None: warns.append(f'Dòng mới "{text[:20]}": hãy nhập số Dòng nhạc từ 1 đến {len(systems)}.')
+            continue
+        i = int(sn)-1; s = systems[i]; old_id = row.get('_id'); cols = info[i][1]
+        if old_id in orig:
+            a, j = map(int, old_id.split('.'))
+            if a == i and text == info[a][0][j]:                 # không đổi: giữ nguyên vị trí gốc
+                new[i].append((ln if ln is not None else 1e9, n, orig[old_id])); continue
+        t = text.split()
+        italic = any(w[3] for r in s['rows'] for w in r)
+        if cols and len(t) <= len(cols):
+            words = [(w, x-.1, x+.1, c[min(c)][3]) for w, (x, c) in zip(t, cols) if w != '_']
+        else:                                                    # nhiều chữ hơn số nốt: chia đều
+            t = [w for w in t if w != '_']
+            a, z = (0, s['img'].width) if 'img' in s else (s['x0'], s['x1'])
+            step = (z-a)/max(1, len(t))
+            words = [(w, a+m*step, a+(m+1)*step, italic) for m, w in enumerate(t)]
+            warns.append(f'Dòng nhạc {i+1}: số chữ nhiều hơn số nốt, app chia đều vị trí.')
+        new[i].append((ln if ln is not None else 1e9, n, words))
+    return [dict(s, rows=[r for *_, r in sorted(new[i], key=lambda x: x[:2])]) for i, s in enumerate(systems)], warns
