@@ -94,6 +94,7 @@ def analyze(data):
                                 'ph': float(page.height), 'rows': rows, 'volta': volta,
                                 'cut': (min(a for a, _ in inner)+.5, max(z for _, z in inner)+2.5) if inner else None})
     if sum(bool(s['rows']) for s in systems) < len(systems)/2: return [], []   # không lấy được lời: xử lý như bản quét, tránh mất chữ
+    for s in systems: s['rows'] = align.compact(s['rows'])
     return systems, header
 
 def sections(systems, per):
@@ -109,7 +110,7 @@ def sections(systems, per):
         for s in systems[last+1:]:
             r = s['rows']
             if len(r) == verses and verses > 1:
-                cut = max(w[2] for row in r[1:] for w in row)
+                cut = max((w[2] for row in r[1:] for w in row), default=0)
                 r = [r[v] + ([w for w in r[0] if w[1] > cut] if v else [])]
             tail.append((s, r))
         if tail: out.append(tail)
@@ -127,26 +128,36 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0):
     width = lambda w, size: sw(w[0], font(w), size)
     cols = [align.columns(s['rows'], tol) for s in systems]
     size = float(maxsize)
+    ends = lambda s: (s['x0'], s['x1']) if 'pdf' in s else (X0, X1)
+    lead = lambda s: (s['clef'][1]-s['clef'][0])*k if s.get('clef') else 0     # chỗ cho khóa nhạc lặp lại
     while True:
-        sol = [align.solve(c, X0, X1, k, M, size, width) if c else None for c in cols]
-        worst = max([x[1] for x in sol if x] or [0])
+        sol = [align.solve(c, *ends(s), k, M+lead(s), size, width) if c else None for c, s in zip(cols, systems)]
+        worst = max([x[1]+lead(s) for x, s in zip(sol, systems) if x] or [0])
         tall = any(((s['img'].height if 'img' in s else s['b']-s['t']-((s['cut'][1]-s['cut'][0]) if s['cut'] else 0))*k
                     + len(s['rows'])*size*1.05) > H-66 for s in systems)
         if (worst <= avail and not tall) or size <= 12: break
         size -= .5
     lh = size*1.05
-    profs = {}
+    profs, staffs = {}, {}
     def layout(i):
         s = systems[i]
         if 'img' in s:
-            q = 1.0; prof = (np.array(s['img']) < 170).sum(0)
+            q = 1.0; mask = np.array(s['img']) < 170
         else:
             q = 4.0
-            if id(s['pdf']) not in profs: profs[id(s['pdf'])] = np.array(render(s['pdf'], q)[0].convert('L')) < 170
-            prof = profs[id(s['pdf'])][int(s['t']*q):int(s['b']*q)].sum(0)
+            if id(s['pdf']) not in profs: profs[id(s['pdf'])] = np.array(render(s['pdf'], q)[0].convert('L')) < 200
+            mask = profs[id(s['pdf'])][int(s['t']*q):int(s['b']*q)].copy()
+        x0_, x1_ = ends(s)
+        yy_ = np.where(mask[:, int(x0_*q):int(x1_*q)].mean(1) > .45)[0]        # dòng kẻ khuông
+        lines = [g for g in np.split(yy_, np.where(np.diff(yy_) > 1)[0]+1) if len(g)] if len(yy_) else []
+        staffs[i] = [((g.mean()+.5)/q+(0 if 'img' in s else s['t']), min(len(g)/q, .8 if 'img' not in s else 3)) for g in lines]
+        for g in lines: mask[max(0, g[0]-1):g[-1]+2] = False
+        prof = align.profile(mask, 1.5*tol if 'img' in s else 14*q)
         if not cols[i]:
             return [(X0, X1, M+(avail-(X1-X0)*k)/2, (X1-X0)*k)], lambda x: M+(x-X0)*k, []
-        return align.warp(cols[i], sol[i], X0, X1, k, M, avail, prof, q, tol)
+        parts, f, pos = align.warp(cols[i], sol[i], *ends(s), k, M+lead(s), avail-lead(s), prof, q, tol)
+        if s.get('clef'): parts = [(*s['clef'], M, lead(s))]+parts
+        return parts, f, pos
     index = {id(s): i for i, s in enumerate(systems)}
     def height(s, rows):
         if 'img' in s: return s['img'].height*k+len(rows)*lh+2
@@ -166,7 +177,7 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0):
         head = 60 if n == 0 else 0
         total = head+sum(i[2] for i in items)
         gap = max(0, min(40, (H-6-total)/max(1, len(items))))
-        y = H-max(3, (H-total-gap*(len(items)-1))/2); put = []
+        y = H-6; put = []                       # căn từ trên xuống
         if head:
             c.setFont('B', 34); c.drawCentredString(W/2, y-30, title)
             c.setFont('I', 17); c.drawCentredString(W/2, y-50, sub)
@@ -179,12 +190,19 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0):
                 for a, b, x, w in parts:
                     a, b = int(a), max(int(round(b)), int(a)+1)
                     if w > 0: c.drawImage(ImageReader(im.crop((a, 0, min(b, im.width), im.height))), x, y-ih, w+.15, ih)
+                for ys, th in staffs[i]:
+                    c.setLineWidth(th*k); c.line(parts[0][2], y-ys*k, parts[-1][2]+parts[-1][3], y-ys*k)
                 yy = y-ih-size*.9
             else:
                 c0, c1 = s['cut'] or (s['b'], s['b'])
                 low = y-(c0-s['t'])*k-len(rows)*lh-4
                 put.append((s, y, s['t'], c0, parts))
                 if s['cut']: put.append((s, low, c1, s['b'], parts))
+                c.setStrokeGray(0)                      # vẽ lại dòng kẻ liền mạch qua chỗ giãn
+                for top, a, z in [(y, s['t'], c0)]+([(low, c1, s['b'])] if s['cut'] else []):
+                    for ys, th in staffs[i]:
+                        if a <= ys <= z:
+                            c.setLineWidth(th*k); c.line(parts[0][2], top-(ys-a)*k, parts[-1][2]+parts[-1][3], top-(ys-a)*k)
                 c.setFillGray(0); c.setFont('B', 20*music)
                 for t, x, bot in s['volta']:
                     c.drawString(f(x), (low-(bot-3-c1)*k) if s['cut'] and bot > c1 else y-(bot-3-s['t'])*k, t)

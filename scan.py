@@ -50,13 +50,13 @@ def analyze(pages):
                         if sum(any(c.isalpha() for c in w[0]) for w in ws) >= 2:
                             cut = min(cut, top+min(w[3] for w in ws)-4)
                             rows.append([(w, a, z, False) for w, a, z, _ in ws])
-            systems.append({'img': crop.crop((0, 0, W, cut)), 'rows': rows})
+            systems.append({'img': crop.crop((0, 0, W, cut)), 'rows': core.align.compact(rows)})
     return systems
 
 def retext(row, text):
     """Áp lời đã sửa vào vị trí cũ; khác số từ thì chia đều theo độ dài."""
     words = text.split()
-    if not words: return []
+    if not words or not row: return []
     if len(words) == len(row): return [(w, *r[1:]) for w, r in zip(words, row)]
     a, z = row[0][1], row[-1][2]; unit = (z-a)/(sum(map(len, words))+len(words)-1)
     out = []

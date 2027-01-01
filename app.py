@@ -1,7 +1,7 @@
 import io
 import streamlit as st
 from PIL import Image, ImageOps, ImageSequence
-import core, scan
+import core, scan, halve
 
 st.set_page_config(page_title='ScoreFlow 2027', layout='wide')
 st.title('ScoreFlow 2027')
@@ -25,6 +25,7 @@ with st.sidebar:
     split = st.checkbox('Tách mỗi phiên khúc ra trang riêng')
     per = st.number_input('Số dòng lời mỗi phiên khúc', 1, 4, 2) if split else 0
     blue = st.checkbox('Tô xanh lượt hát thứ hai', True)
+    halved = st.checkbox('Chia đôi mỗi dòng nhạc (cho chữ rất to)')
     force = st.checkbox('Đọc như ảnh quét (dùng khi PDF ra sai)')
 
 c1, c2 = st.columns(2)
@@ -36,21 +37,29 @@ try:
     if not systems:
         st.error('Không tìm thấy khuông nhạc. Hãy dùng file rõ, thẳng và đủ lớn.'); st.stop()
     if header: st.caption('Chữ đầu trang trong file gốc: ' + ' | '.join(header))
-    if scanned:
-        if scan.lang() != 'vie':
-            st.warning('Máy chủ chưa có OCR tiếng Việt (tesseract-ocr-vie). Lời có thể sai dấu hoặc không đọc được.')
-        table = [{'Dòng nhạc': i+1, 'Dòng lời': j+1, 'Lời (sửa tại đây)': ' '.join(w[0] for w in r)}
-                 for i, s in enumerate(systems) for j, r in enumerate(s['rows'])]
-        if table:
-            st.info('Dò và sửa lời trước khi tải. Hợp âm được giữ trong phần ảnh nhạc.')
-            edited = st.data_editor(table, disabled=['Dòng nhạc', 'Dòng lời'], key=up.name)
-            fixed = [dict(s, rows=list(s['rows'])) for s in systems]
-            for row in edited:
-                i, j = row['Dòng nhạc']-1, row['Dòng lời']-1
-                fixed[i]['rows'][j] = scan.retext(systems[i]['rows'][j], row['Lời (sửa tại đây)'] or '')
-            systems = fixed
-        else:
-            st.warning('Chưa đọc được lời: file xuất giữ nguyên chữ gốc.')
+    if scanned and scan.lang() != 'vie':
+        st.warning('Máy chủ chưa có OCR tiếng Việt. Lời có thể sai dấu.')
+    info = []
+    for sy in systems:
+        span = sy['img'].width if 'img' in sy else sy['x1']-sy['x0']
+        info.append(core.align.slot_text(sy['rows'], .016*span))
+    table = [{'Dòng nhạc': i+1, 'Dòng lời': j+1, 'Lời (sửa tại đây)': t}
+             for i, (texts, _) in enumerate(info) for j, t in enumerate(texts)]
+    with st.expander('Sửa lời và vị trí chữ theo nốt', expanded=scanned):
+        st.caption("Mỗi ô cách nhau bằng dấu cách ứng với một nốt, '_' là nốt trống. Muốn dời chữ sang nốt bên cạnh, đổi chỗ chữ với '_'.")
+        edited = st.data_editor(table, disabled=['Dòng nhạc', 'Dòng lời'], key=up.name+str(force))
+    fixed = [dict(s, rows=list(s['rows'])) for s in systems]
+    for row in edited:
+        i, j = row['Dòng nhạc']-1, row['Dòng lời']-1
+        new = row['Lời (sửa tại đây)'] or ''
+        if new == info[i][0][j]: continue
+        words = core.align.from_slots(j, new, info[i][1])
+        if words is None:
+            st.warning(f'Dòng nhạc {i+1}, lời {j+1}: số ô khác số nốt, app tự chia lại vị trí.')
+            words = scan.retext(systems[i]['rows'][j], new.replace('_', ' '))
+        fixed[i]['rows'][j] = words
+    systems = fixed
+    if halved: systems = halve.halve(systems)
     pdf, size = core.build(systems, title, sub, author, per, textsize, blue, music/100)
 except Exception as e:
     st.error('Không xử lý được file này.'); st.exception(e); st.stop()

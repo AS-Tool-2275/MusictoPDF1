@@ -20,6 +20,18 @@ def solve(cols, x0, x1, k, left, size, width):
     total = max([pos[-1]+(x1-cols[-1][0])*k]+[pos[i]+h for i, h in last.values()])-left
     return pos, total
 
+def profile(mask, run):
+    """Mực theo cột, bỏ các nét ngang dài (dòng kẻ, ngoặc ô kết)."""
+    L = max(2, int(run))
+    if mask.shape[1] <= L: return mask.sum(0)
+    z = np.zeros((len(mask), 1), int)
+    cs = np.hstack([z, mask.cumsum(1)])
+    start = (cs[:, L:]-cs[:, :-L]) == L                      # nơi bắt đầu một đoạn đặc dài L
+    c2 = np.hstack([z, start.cumsum(1)])
+    n = mask.shape[1]; i = np.arange(n)
+    long = (c2[:, np.minimum(i+1, start.shape[1])]-c2[:, np.clip(i-L+1, 0, start.shape[1])]) > 0
+    return (mask & ~long).sum(0)
+
 def warp(cols, pos, x0, x1, k, left, avail, prof, q, tol):
     """Trả về các lát (nguồn a, nguồn b, x ra, rộng ra) và hàm đổi tọa độ."""
     total = pos[1]; pos = [left+(p-left)*avail/total for p in pos[0]]   # canh đều cả dòng
@@ -47,3 +59,23 @@ def warp(cols, pos, x0, x1, k, left, avail, prof, q, tol):
     parts.append((a, x1, out, (x1-a)*k))
     f = lambda x: left+(x-x0)*k+sum(e for c, e in cuts if c < x)
     return parts, f, pos
+
+def compact(rows):
+    """Bỏ dòng chỉ có dấu câu; ghép phần cuối phiên khúc và điệp khúc (không đè nhau theo ngang) ngang hàng từ trên xuống."""
+    rows = [r for r in rows if any(ch.isalnum() for w in r for ch in w[0])]
+    for cut in sorted({r[0][1] for r in rows}):
+        left = [r for r in rows if max(w[2] for w in r) <= cut]
+        right = [r for r in rows if r[0][1] >= cut-1]
+        if left and right and len(left)+len(right) == len(rows):
+            return [(left[i] if i < len(left) else [])+(right[i] if i < len(right) else []) for i in range(max(len(left), len(right)))]
+    return rows
+
+def slot_text(rows, tol):
+    """Mỗi nốt là một ô; '_' là nốt không có chữ ở dòng đó."""
+    cols = columns(rows, tol)
+    return [' '.join(c[1][j][0] if j in c[1] else '_' for c in cols) for j in range(len(rows))], cols
+
+def from_slots(j, text, cols):
+    t = text.split()
+    if len(t) != len(cols): return None
+    return [(w, x-.1, x+.1, c[j][3] if j in c else False) for w, (x, c) in zip(t, cols) if w != '_']
