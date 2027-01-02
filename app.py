@@ -33,6 +33,7 @@ show = c3.checkbox('Hiện hợp âm', True)
 style = c4.selectbox('Gợi ý hợp âm theo phong cách', chords.STYLES, disabled=not show)
 enc_name = c5.selectbox('Bảng mã lời', ['Tự động', 'Unicode', 'VNI', 'TCVN3 (.Vn)'])
 auto = st.checkbox('Tự điền hợp âm cho bài chưa có hợp âm', False)
+home = st.selectbox('Hợp âm chủ (giọng bài hát)', ['Tự đoán']+autochord.KEYS, disabled=not auto)
 enc = {v: k for k, v in encoding.NAMES.items()}.get(enc_name)
 c1, c2 = st.columns(2)
 music = c1.slider('Cỡ dòng nhạc + nốt (%)', 50, 100, 100, 5)
@@ -61,10 +62,10 @@ try:
     if auto and show:
         if any(s.get('chords') for s in systems):
             st.info('Bài đã có hợp âm nên app giữ nguyên, không tự điền.')
-        elif scanned:
-            st.warning('File quét: chưa hỗ trợ tự điền hợp âm.')
+        elif scanned and home == 'Tự đoán':
+            st.warning('File ảnh hoặc bản quét: hãy chọn Hợp âm chủ để app điền các hợp âm còn lại.')
         else:
-            systems, key_name = autochord.fill(systems)
+            systems, key_name = autochord.fill(systems, None if home == 'Tự đoán' else home)
             st.warning(f'Hợp âm do app đoán (giọng {key_name}). Người đàn cần kiểm tra.' if key_name else 'Không đọc được nốt.')
     if halved: systems = halve.halve(systems)
     pdf, size = core.build(systems, title, sub, author, per, textsize, blue, music/100, style, show)
@@ -73,7 +74,7 @@ try:
         key = chords.key_of(names)
         changes = sorted({f'{n} → {chords.restyle(n, key, style)}' for n in names if chords.restyle(n, key, style) != n})
         st.caption('Hợp âm thay đổi (gợi ý, hãy đàn thử): ' + (', '.join(changes) or 'không có'))
-    if scanned and (not show or style != 'Giữ nguyên'):
+    if scanned and not auto and (not show or style != 'Giữ nguyên'):
         st.warning('File quét: hợp âm nằm trong ảnh nên không ẩn hay đổi được.')
 except Exception as e:
     st.error('Không xử lý được file này.'); st.exception(e); st.stop()

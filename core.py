@@ -233,6 +233,10 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0, 
                     if w > 0: c.drawImage(ImageReader(im.crop((a, 0, min(b, im.width), im.height))), x, y-ih, w+.15, ih)
                 for ys, th in staffs[i]:
                     c.setLineWidth(th*k); c.line(parts[0][2], y-ys*k, parts[-1][2]+parts[-1][3], y-ys*k)
+                if s.get('auto') and show_chords:
+                    fs = max(16, 1.7*s['sp']*k); c.setFillGray(0); c.setFont('B', fs)
+                    for a0, _, _, _, nm in s['chords']:
+                        c.drawString(f(a0), y-fs*.9, chords.restyle(nm, key, chord))
                 yy = y-ih-size*.9
             else:
                 c0, c1 = s['cut'] or (s['b'], s['b'])
