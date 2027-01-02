@@ -2,7 +2,7 @@
 import re
 import numpy as np, pytesseract
 from PIL import Image, ImageFilter, ImageOps, ImageSequence
-import core
+import core, spelling
 
 def lang():
     try: return 'vie' if 'vie' in pytesseract.get_languages() else 'eng'
@@ -40,16 +40,7 @@ def analyze(pages):
             if lg:
                 top = (below[0]-top0+2) if below else su-top0+2*(su-st)//4+4
                 if crop.height-top > 20:
-                    part = crop.crop((0, int(top), W, crop.height))
-                    part = part.resize((part.width*2, part.height*2), Image.LANCZOS)   # phóng 2 lần để giữ dấu
-                    d = pytesseract.image_to_data(part, lang=lg,
-                                                  config='--psm 6', output_type=pytesseract.Output.DICT)
-                    for key_ in ('left', 'top', 'width'): d[key_] = [int(v)//2 for v in d[key_]]
-                    lines = {}
-                    for i, w in enumerate(d['text']):
-                        if w.strip() and float(d['conf'][i]) > 20:
-                            key = (d['block_num'][i], d['par_num'][i], d['line_num'][i])
-                            lines.setdefault(key, []).append((w.strip(), d['left'][i], d['left'][i]+d['width'][i], d['top'][i]))
+                    lines = best_lines(crop.crop((0, int(top), W, crop.height)), lg)
                     for ws in lines.values():
                         if sum(any(c.isalpha() for c in w[0]) for w in ws) >= 2:
                             cut = min(cut, top+min(w[3] for w in ws)-4)
@@ -90,6 +81,34 @@ def read_chords(crop, staff_top, sp):
             if len(first) and m[int(m.shape[0]*.82):, first].any(0).mean() < .8: name = 'F'+name[1:]
         if name: out.append([a, z, t, b, name])
     return out
+
+def score(ws, conf):
+    """Điểm một dòng đọc được: độ tin cậy, trừ tiếng không có trong tiếng Việt."""
+    text = ' '.join(w[0] for w in ws)
+    odd = len(spelling.suspects(text)) + sum(bool(re.search(r'[^\w.,;:!?"’\'…-]', w[0])) for w in ws)
+    marks = sum(ord(c) > 127 for c in text)
+    return sum(conf)/len(conf) - 16*odd + 60*marks/max(1, len(text))
+
+def best_lines(part, lg):
+    """Đọc ở vài cỡ ảnh, mỗi dòng lời lấy lần đọc điểm cao nhất."""
+    found = []                                           # [tâm dọc, điểm, từ]
+    for z in (1, 1.4, 2):
+        im = part.resize((int(part.width*z), int(part.height*z)), Image.LANCZOS) if z != 1 else part
+        d = pytesseract.image_to_data(im, lang=lg, config='--psm 6', output_type=pytesseract.Output.DICT)
+        lines = {}
+        for i, w in enumerate(d['text']):
+            if w.strip() and float(d['conf'][i]) > (5 if len(w.strip()) > 2 else 20):
+                key = (d['block_num'][i], d['par_num'][i], d['line_num'][i])
+                lines.setdefault(key, []).append((w.strip(), int(d['left'][i]/z), int((d['left'][i]+d['width'][i])/z),
+                                                  int(d['top'][i]/z), float(d['conf'][i]), d['height'][i]/z))
+        for ws in lines.values():
+            y = float(np.median([w[3]+w[5]/2 for w in ws])); sc = score(ws, [w[4] for w in ws])
+            sc += 10*len(ws)                              # ưu tiên lần đọc không sót chữ
+            words = [w[:4] for w in ws]
+            old = next((f for f in found if abs(f[0]-y) < 14), None)
+            if not old: found.append([y, sc, words])
+            elif sc > old[1]: old[1:] = [sc, words]
+    return {n: f[2] for n, f in enumerate(sorted(found))}
 
 def retext(row, text):
     """Áp lời đã sửa vào vị trí cũ; khác số từ thì chia đều theo độ dài."""
