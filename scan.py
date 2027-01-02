@@ -39,11 +39,8 @@ def analyze(pages):
             if lg:
                 top = (below[0]-top0+2) if below else su-top0+2*(su-st)//4+4
                 if crop.height-top > 20:
-                    part = crop.crop((0, int(top), W, crop.height))
-                    part = part.resize((part.width*2, part.height*2), Image.LANCZOS)   # phóng 2 lần để giữ dấu
-                    d = pytesseract.image_to_data(part, lang=lg,
+                    d = pytesseract.image_to_data(crop.crop((0, int(top), W, crop.height)), lang=lg,
                                                   config='--psm 6', output_type=pytesseract.Output.DICT)
-                    for key_ in ('left', 'top', 'width'): d[key_] = [int(v)//2 for v in d[key_]]
                     lines = {}
                     for i, w in enumerate(d['text']):
                         if w.strip() and float(d['conf'][i]) > 20:
