@@ -22,6 +22,22 @@ W, H, M = 1152, 648, 18
 MUSIC = re.compile('Anastasia|Maestro|Petrucci|Opus|Bravura|Leland|MScore|Sonata|Jazz', re.I)
 CHORD = re.compile(r'^([A-G][#b♯♭]?(m|maj|min|sus|dim|aug|add)?\d*(/[A-G][#b♯♭]?)?|\d)$')
 
+VNIF = set()   # font dùng mã VNI, nhận theo nội dung khi tên font không ghi VNI
+
+def sniff(pages):
+    """Trả về (font nhạc, font VNI) dựa trên tên và nội dung."""
+    text = {}
+    for p in pages:
+        for c in p.chars: text.setdefault(c['fontname'], []).append(c['text'])
+    music, vni_ = set(), set()
+    for f, t in text.items():
+        t = ''.join(t)
+        if MUSIC.search(f) or sum(ch in 'ˆ«»œ˙£=&_' for ch in t)/len(t) > .4: music.add(f)
+        elif 'VNI' in f or (not any(ord(ch) >= 0x1EA0 or ch in 'ưĂăƯ' for ch in t)
+                            and len(re.findall('[aeouyAEOUY][øùûõïâêëåäáàé]|[ñÑöÖ]', t)) > .04*len(t)):
+            vni_.add(f)
+    return music, vni_
+
 def bands(img, scale, gap=5, minh=18):
     ink = np.array(img.convert('L')) < 160
     out = []
@@ -52,7 +68,7 @@ def words_of(page, keep):
         out = []
         for w in ws:
             t = ''.join(c['text'] for c in w); f = w[0]['fontname']
-            out.append((uni(t) if 'VNI' in f else t, w[0]['x0'], w[-1]['x1'], 'Italic' in f))
+            out.append((uni(t) if f in VNIF else t, w[0]['x0'], w[-1]['x1'], 'Italic' in f))
         if out: yield l[0]['top'], l[0]['bottom'], out
 
 def analyze(data):
@@ -60,27 +76,31 @@ def analyze(data):
     systems, header = [], []
     src = pikepdf.open(io.BytesIO(data))
     with pdfplumber.open(io.BytesIO(data)) as pl:
-        vector = any(MUSIC.search(c['fontname']) for p in pl.pages for c in p.chars)
+        music, vni_ = sniff(pl.pages)
+        VNIF.update(vni_)
+        vector = bool(music)
         if not vector: return [], []
         for n, page in enumerate(pl.pages):
-            fonts = {c['fontname'] for c in page.chars if not MUSIC.search(c['fontname'])}
+            fonts = {c['fontname'] for c in page.chars if c['fontname'] not in music}
             chordf = set()
             for f in fonts:
                 toks = [w[0] for _, _, ws in words_of(page, lambda c: c['fontname'] == f) for w in ws]
                 if toks and sum(bool(CHORD.match(x)) for x in toks)/len(toks) > .6: chordf.add(f)
             pg = src.pages[n]; names = {k: str(v.BaseFont)[1:] for k, v in pg.Resources.Font.items()}
-            font, keep = '', []
+            font, keep, stack = '', [], []
             for ins in pikepdf.parse_content_stream(pg):
                 op = str(ins.operator)
+                if op == 'q': stack.append(font)
+                if op == 'Q' and stack: font = stack.pop()     # Q khôi phục cả font đang dùng
                 if op == 'Tf': font = names.get(str(ins.operands[0]), '')
-                if op in ('Tj', 'TJ', "'", '"') and not (MUSIC.search(font) or font in chordf): continue
+                if op in ('Tj', 'TJ', "'", '"') and not (font in music or font in chordf): continue
                 if op == 'w' and float(ins.operands[0]) < 3:
                     ins = pikepdf.ContentStreamInstruction([float(ins.operands[0])*1.7], ins.operator)
                 keep.append(ins)
             pg.Contents = src.make_stream(pikepdf.unparse_content_stream(keep))
             buf = io.BytesIO(); one = pikepdf.new(); one.pages.append(pg); one.save(buf)
             found = bands(render(buf.getvalue())[0], 2)
-            lines = list(words_of(page, lambda c: not MUSIC.search(c['fontname']) and c['fontname'] not in chordf))
+            lines = list(words_of(page, lambda c: c['fontname'] not in music and c['fontname'] not in chordf))
             if found and n == 0: header += [' '.join(w[0] for w in ws) for t, b, ws in lines if b < found[0][0]]
             for i, (t, b, x0, x1) in enumerate(found):
                 nxt = found[i+1][0] if i+1 < len(found) else float(page.height)
