@@ -1,7 +1,7 @@
 import io
 import streamlit as st
 from PIL import Image, ImageOps, ImageSequence
-import core, scan, halve, chords, encoding
+import core, scan, halve, chords, encoding, autochord
 
 st.set_page_config(page_title='ScoreFlow 2027', layout='wide')
 st.title('ScoreFlow 2027')
@@ -32,6 +32,7 @@ c3, c4, c5 = st.columns(3)
 show = c3.checkbox('Hiện hợp âm', True)
 style = c4.selectbox('Gợi ý hợp âm theo phong cách', chords.STYLES, disabled=not show)
 enc_name = c5.selectbox('Bảng mã lời', ['Tự động', 'Unicode', 'VNI', 'TCVN3 (.Vn)'])
+auto = st.checkbox('Tự điền hợp âm cho bài chưa có hợp âm', False)
 enc = {v: k for k, v in encoding.NAMES.items()}.get(enc_name)
 c1, c2 = st.columns(2)
 music = c1.slider('Cỡ dòng nhạc + nốt (%)', 50, 100, 100, 5)
@@ -57,6 +58,14 @@ try:
         edited = st.data_editor(table, num_rows='dynamic', column_config={'_id': None}, key=up.name+str(force))
     systems, warns = core.align.apply_table(systems, info, edited)
     for w in warns: st.warning(w)
+    if auto and show:
+        if any(s.get('chords') for s in systems):
+            st.info('Bài đã có hợp âm nên app giữ nguyên, không tự điền.')
+        elif scanned:
+            st.warning('File quét: chưa hỗ trợ tự điền hợp âm.')
+        else:
+            systems, key_name = autochord.fill(systems)
+            st.warning(f'Hợp âm do app đoán (giọng {key_name}). Người đàn cần kiểm tra.' if key_name else 'Không đọc được nốt.')
     if halved: systems = halve.halve(systems)
     pdf, size = core.build(systems, title, sub, author, per, textsize, blue, music/100, style, show)
     names = [g[4] for s in systems for g in s.get('chords', [])]

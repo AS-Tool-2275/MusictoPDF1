@@ -130,7 +130,7 @@ def analyze(data, enc=None):
                     if nums and t-3 < bot < b: volta += [(w[0], w[1], bot) for w in ws]
                     elif t+8 < (top+bot)/2 < b-8 and sum(any(ch.isalpha() for ch in w[0]) for w in ws) >= 1: rows.append(ws); inner.append((top, bot))  # khóa đôi: lời giữa hai khuông
                     elif b-3 < (top+bot)/2 < nxt and not nums: rows.append(ws)
-                systems.append({'chords': [g for g in ch if t-4 < (g[2]+g[3])/2 < b], 'pdf': buf.getvalue(), 't': t-2, 'b': b+1, 'x0': x0, 'x1': x1,
+                systems.append({'notes': [(c['x0'], float(page.height)-c['matrix'][5], c['text']) for c in page.chars if c['fontname'] in music and t-15 < float(page.height)-c['matrix'][5] < b+15], 'chords': [g for g in ch if t-4 < (g[2]+g[3])/2 < b], 'pdf': buf.getvalue(), 't': t-2, 'b': b+1, 'x0': x0, 'x1': x1,
                                 'ph': float(page.height), 'rows': rows, 'volta': volta,
                                 'cut': (min(a for a, _ in inner)+.5, max(z for _, z in inner)+2.5) if inner else None})
     if sum(bool(s['rows']) for s in systems) < len(systems)/2: return [], []   # không lấy được lời: xử lý như bản quét, tránh mất chữ
@@ -244,10 +244,11 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0, 
                     for ys, th in staffs[i]:
                         if a <= ys <= z:
                             c.setLineWidth(th*k); c.line(parts[0][2], top-(ys-a)*k, parts[-1][2]+parts[-1][3], top-(ys-a)*k)
-                if not show_chords or chord != 'Giữ nguyên':
+                if not show_chords or chord != 'Giữ nguyên' or s.get('auto'):
                     for a0, a1, tp, bt, nm in s['chords']:
                         cx, base = f(a0), y-(bt-s['t'])*k
-                        c.setFillGray(1); c.rect(cx-1.5, base-1, max((a1-a0)*k, sw(chords.restyle(nm, key, chord), 'B', max(12, (bt-tp)*k*.95)) if show_chords else 0)+3, (bt-tp)*k+2+3*k, stroke=0, fill=1)
+                        c.setFillGray(1)
+                        if not s.get('auto'): c.rect(cx-1.5, base-1, max((a1-a0)*k, sw(chords.restyle(nm, key, chord), 'B', max(12, (bt-tp)*k*.95)) if show_chords else 0)+3, (bt-tp)*k+2+3*k, stroke=0, fill=1)
                         if show_chords:
                             c.setFillGray(0); c.setFont('B', max(12, (bt-tp)*k*.95))
                             c.drawString(cx, base+(bt-tp)*k*.18, chords.restyle(nm, key, chord).replace('♭', 'b'))

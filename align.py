@@ -40,15 +40,21 @@ def warp(cols, pos, x0, x1, k, left, avail, prof, q, tol):
         clear = np.min([np.roll(prof <= np.percentile(prof, pct)+q/2, d) for d in range(-n, n+1)], axis=0)
         if clear.mean() > .2: break
     free = np.where(clear)[0]/q
+    beam = (prof >= q) & (prof <= 7*q)                        # cột chỉ có thanh nối nghiêng
+    edge = np.flatnonzero(np.diff(np.r_[0, beam.view(np.int8), 0]))
+    slope = [x for a, b in zip(edge[::2], edge[1::2]) if b-a > 9*q for x in range(int(a+2*q), int(b-2*q), max(1, int(q//2)))]
+    slope = np.array(slope)/q
     def quiet(lo, hi):
+        tilted = slope[(slope > lo) & (slope < hi)] if len(slope) else []
+        if len(tilted) > 3: return list(tilted)               # chia nhỏ phần giãn để thanh nối vẫn thẳng
         cand = free[(free > lo) & (free < hi)]
-        return cand[len(cand)//2] if len(cand) else None
+        return [cand[len(cand)//2]] if len(cand) else None
     xs = [c[0] for c in cols]; cuts = []; prev_x, prev_p, carry = x0, left, 0
     for x, p in zip(xs+[x1], pos+[left+avail]):
         e = max(0, (p-prev_p)-(x-prev_x)*k)+carry
         c = quiet(max(prev_x, x-4*tol), x-1)
         if c is None: carry = e                              # không có chỗ trống: dồn sang khoảng sau
-        else: cuts.append((c, e)); carry = 0
+        else: cuts += [(v, e/len(c)) for v in c]; carry = 0
         prev_x, prev_p = x, p
     parts, out, a = [], left, x0
     for c, e in cuts:
