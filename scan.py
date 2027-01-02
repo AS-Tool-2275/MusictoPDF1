@@ -33,13 +33,13 @@ def analyze(pages):
             else:
                 for a, z in seg:
                     if a <= end+3*(su-st)/4: end = max(end, z)
-            crop = g.crop((xa, max(0, top0-4), xb, end+4)); W = crop.width
+            crop = g.crop((int(xa), int(max(0, top0-4)), int(xb), int(end+4))); W = crop.width
             cut, rows = crop.height, []
             below = [a for a, z in seg if su < a <= end]
             if lg:
                 top = (below[0]-top0+2) if below else su-top0+2*(su-st)//4+4
                 if crop.height-top > 20:
-                    d = pytesseract.image_to_data(crop.crop((0, top, W, crop.height)), lang=lg,
+                    d = pytesseract.image_to_data(crop.crop((0, int(top), W, crop.height)), lang=lg,
                                                   config='--psm 6', output_type=pytesseract.Output.DICT)
                     lines = {}
                     for i, w in enumerate(d['text']):
@@ -50,7 +50,7 @@ def analyze(pages):
                         if sum(any(c.isalpha() for c in w[0]) for w in ws) >= 2:
                             cut = min(cut, top+min(w[3] for w in ws)-4)
                             rows.append([(w, a, z, False) for w, a, z, _ in ws])
-            systems.append({'img': crop.crop((0, 0, W, cut)), 'rows': core.align.compact(rows)})
+            systems.append({'img': crop.crop((0, 0, W, int(cut))), 'rows': core.align.compact(rows)})
     return systems
 
 def retext(row, text):
