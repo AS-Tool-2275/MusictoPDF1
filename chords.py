@@ -28,7 +28,7 @@ def restyle(name, key, style):
     elif sus: q = sus
     elif deg == 7 or (ext.startswith('7')):                      # át âm hoặc át phụ
         q = '7' if style != 'Ballad' else ''
-    elif style == 'Jazz': q = 'maj7'
+    elif style == 'Jazz': q = 'maj7' if deg in (0, 5) else '7'     # trưởng ngoài bậc I, IV là át phụ
     elif style == 'Ballad' and deg in (0, 5): q = 'add9'
     else: q = ''
     return root+q+bass

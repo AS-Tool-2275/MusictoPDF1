@@ -19,4 +19,5 @@ def decode(t, enc, font=''):
     elif enc == 'tcvn3':
         t = ''.join(_T.get(c, c) for c in t)
         if font.endswith('H'): t = t.upper()                   # font .Vn...H là font chữ hoa
+    else: t = t.translate({0xD0: 'Đ', 0xF0: 'đ'})            # Ð/ð trông giống Đ/đ nhưng khác mã
     return unicodedata.normalize('NFC', t)

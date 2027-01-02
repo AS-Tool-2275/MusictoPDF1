@@ -1,6 +1,7 @@
 """Ảnh / bản quét: tách dòng nhạc, OCR lời, giữ phần nhạc + hợp âm dạng ảnh."""
+import re
 import numpy as np, pytesseract
-from PIL import Image, ImageSequence
+from PIL import Image, ImageFilter, ImageOps, ImageSequence
 import core
 
 def lang():
@@ -39,8 +40,11 @@ def analyze(pages):
             if lg:
                 top = (below[0]-top0+2) if below else su-top0+2*(su-st)//4+4
                 if crop.height-top > 20:
-                    d = pytesseract.image_to_data(crop.crop((0, int(top), W, crop.height)), lang=lg,
+                    part = crop.crop((0, int(top), W, crop.height))
+                    part = part.resize((part.width*2, part.height*2), Image.LANCZOS)   # phóng 2 lần để giữ dấu
+                    d = pytesseract.image_to_data(part, lang=lg,
                                                   config='--psm 6', output_type=pytesseract.Output.DICT)
+                    for key_ in ('left', 'top', 'width'): d[key_] = [int(v)//2 for v in d[key_]]
                     lines = {}
                     for i, w in enumerate(d['text']):
                         if w.strip() and float(d['conf'][i]) > 20:
@@ -50,8 +54,42 @@ def analyze(pages):
                         if sum(any(c.isalpha() for c in w[0]) for w in ws) >= 2:
                             cut = min(cut, top+min(w[3] for w in ws)-4)
                             rows.append([(w, a, z, False) for w, a, z, _ in ws])
-            systems.append({'img': crop.crop((0, 0, W, int(cut))), 'rows': core.align.compact(rows)})
+            sp = (su-st)/4
+            found = read_chords(crop, st-top0+min(4, top0), sp) if lg else []
+            systems.append({'chords': found, 'img': crop.crop((0, 0, W, int(cut))), 'rows': core.align.compact(rows)})
     return systems
+
+CHORD = re.compile(r'^[A-G][b#]?(m|maj|sus|dim|aug|add)?[0-9]{0,2}(/[A-G][b#]?)?$')
+
+def read_chords(crop, staff_top, sp):
+    """OCR từng cụm chữ nằm hẳn phía trên khuông."""
+    top = int(staff_top-.25*sp)
+    if top < sp: return []
+    ink = np.array(crop)[:top] < 170
+    groups = []
+    for x in np.where(ink.any(0))[0]:
+        if groups and x-groups[-1][1] <= .9*sp: groups[-1][1] = x
+        else: groups.append([x, x])
+    out = []
+    for a, z in groups:
+        ys = np.where(ink[:, a:z+1].any(1))[0]
+        a, z, t, b = int(a), int(z)+1, int(ys.min()), int(ys.max())+1
+        if not .7*sp <= b-t <= 2.8*sp or z-a > 8*sp or a < .07*crop.width: continue   # bỏ vùng khóa nhạc
+        cut = crop.crop((a, t, z, b))
+        def tries():
+            for high in (60, 40, 90):                # đọc ở vài cỡ: chữ nhỏ dễ hụt
+                im = cut.resize((max(1, int(cut.width*high/cut.height)), high), Image.LANCZOS)
+                im = ImageOps.expand(im, 24, 255)
+                for psm in (7, 8, 10):
+                    txt = pytesseract.image_to_string(im, lang='eng', config=f'--psm {psm} -c tessedit_char_whitelist=ABCDEFGabdijmsu#0123456789/')
+                    yield txt.strip().replace(' ', '')
+        name = next((n for n in tries() if CHORD.match(n)), None)
+        if name and name[0] == 'E':                 # OCR hay đọc F thành E: E có nét đáy dài, F thì không
+            m = np.array(cut) < 150; cols = np.where(m.any(0))[0]
+            first = cols[cols < cols[0]+.7*m.shape[0]] if len(cols) else cols
+            if len(first) and m[int(m.shape[0]*.82):, first].any(0).mean() < .8: name = 'F'+name[1:]
+        if name: out.append([a, z, t, b, name])
+    return out
 
 def retext(row, text):
     """Áp lời đã sửa vào vị trí cũ; khác số từ thì chia đều theo độ dài."""

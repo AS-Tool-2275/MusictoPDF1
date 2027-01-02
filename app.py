@@ -1,7 +1,7 @@
 import io
 import streamlit as st
 from PIL import Image, ImageOps, ImageSequence
-import core, scan, halve, chords, encoding, autochord
+import core, scan, halve, chords, encoding, autochord, spelling
 
 st.set_page_config(page_title='ScoreFlow 2027', layout='wide')
 st.title('ScoreFlow 2027')
@@ -50,15 +50,26 @@ try:
     for sy in systems:
         span = sy['img'].width if 'img' in sy else sy['x1']-sy['x0']
         info.append(core.align.slot_text(sy['rows'], .016*span))
-    table = [{'_id': f'{i}.{j}', 'Dòng nhạc': i+1, 'Dòng lời': j+1, 'Lời (sửa tại đây)': t}
+    table = [{'_id': f'{i}.{j}', 'Dòng nhạc': i+1, 'Dòng lời': j+1, 'Lời (sửa tại đây)': t,
+              'Cần xem lại': ', '.join(spelling.suspects(t))}
              for i, (texts, _) in enumerate(info) for j, t in enumerate(texts)]
+    bad = sum(bool(r['Cần xem lại']) for r in table)
+    if bad: st.warning(f'{bad} dòng lời có tiếng lạ (cột "Cần xem lại"). Tên riêng, tiếng Latin cũng bị đánh dấu.')
     with st.expander('Sửa lời và vị trí chữ theo nốt', expanded=scanned):
         st.caption("Mỗi chữ hoặc '_' ứng với một nốt. Thêm dòng: bấm + ở cuối bảng, nhập số Dòng nhạc và Dòng lời "
                    "(ví dụ 1.5 để chèn giữa dòng 1 và 2). Xóa dòng: đánh dấu ô bên trái rồi bấm biểu tượng thùng rác. "
                    "Muốn chừa một dòng trống thì để trống phần lời.")
-        edited = st.data_editor(table, num_rows='dynamic', column_config={'_id': None}, key=up.name+str(force))
+        edited = st.data_editor(table, num_rows='dynamic', column_config={'_id': None}, disabled=['Cần xem lại'], key=up.name+str(force))
     systems, warns = core.align.apply_table(systems, info, edited)
     for w in warns: st.warning(w)
+    if scanned:
+        got = [g[4] for s in systems for g in s.get('chords', [])]
+        if got:
+            typed = st.text_input('Hợp âm đọc được từ ảnh (sửa nếu sai, cách nhau bằng dấu cách)', ' '.join(got), key='ch'+up.name).split()
+            if len(typed) == len(got):
+                it = iter(typed)
+                systems = [dict(s, chords=[[*g[:4], next(it)] for g in s.get('chords', [])]) for s in systems]
+            else: st.warning(f'Cần đúng {len(got)} hợp âm; app đang dùng bản đọc được.')
     if auto and show:
         if any(s.get('chords') for s in systems):
             st.info('Bài đã có hợp âm nên app giữ nguyên, không tự điền.')
@@ -74,8 +85,8 @@ try:
         key = chords.key_of(names)
         changes = sorted({f'{n} → {chords.restyle(n, key, style)}' for n in names if chords.restyle(n, key, style) != n})
         st.caption('Hợp âm thay đổi (gợi ý, hãy đàn thử): ' + (', '.join(changes) or 'không có'))
-    if scanned and not auto and (not show or style != 'Giữ nguyên'):
-        st.warning('File quét: hợp âm nằm trong ảnh nên không ẩn hay đổi được.')
+    if scanned and not names and not auto and (not show or style != 'Giữ nguyên'):
+        st.warning('Không đọc được hợp âm nào trên ảnh.')
 except Exception as e:
     st.error('Không xử lý được file này.'); st.exception(e); st.stop()
 

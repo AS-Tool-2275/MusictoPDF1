@@ -233,6 +233,12 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0, 
                     if w > 0: c.drawImage(ImageReader(im.crop((a, 0, min(b, im.width), im.height))), x, y-ih, w+.15, ih)
                 for ys, th in staffs[i]:
                     c.setLineWidth(th*k); c.line(parts[0][2], y-ys*k, parts[-1][2]+parts[-1][3], y-ys*k)
+                if not s.get('auto') and (not show_chords or chord != 'Giữ nguyên'):
+                    for a0, a1, tp, bt, nm in s.get('chords', []):
+                        new = chords.restyle(nm, key, chord)
+                        fs = max(14, float(np.median([g[3]-g[2] for x in systems for g in x.get('chords', [])]))*k*1.25); cx = f(a0)   # một cỡ chung
+                        c.setFillGray(1); c.rect(cx-3, y-bt*k-2, max((a1-a0)*k, sw(new, 'B', fs) if show_chords else 0)+6, (bt-tp)*k+5, stroke=0, fill=1)
+                        if show_chords: c.setFillGray(0); c.setFont('B', fs); c.drawString(cx, y-bt*k, new)
                 if s.get('auto') and show_chords:
                     fs = max(16, 1.7*s['sp']*k); c.setFillGray(0); c.setFont('B', fs)
                     for a0, _, _, _, nm in s['chords']:
