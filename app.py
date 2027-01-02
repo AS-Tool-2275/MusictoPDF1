@@ -1,7 +1,7 @@
 import io
 import streamlit as st
 from PIL import Image, ImageOps, ImageSequence
-import core, scan, halve
+import core, scan, halve, chords, encoding
 
 st.set_page_config(page_title='ScoreFlow 2027', layout='wide')
 st.title('ScoreFlow 2027')
@@ -9,10 +9,10 @@ up = st.file_uploader('Sheet nhạc: PDF hoặc ảnh', type=['pdf', 'png', 'jpg
 if not up: st.stop()
 
 @st.cache_data(show_spinner='Đang đọc sheet nhạc...')
-def load(data, is_pdf, force_scan):
+def load(data, is_pdf, force_scan, enc):
     if is_pdf and not force_scan:
-        systems, header = core.analyze(data)
-        if systems: return systems, header, False
+        systems, header = core.analyze(data, enc)
+        if systems: return systems, header + ['Bảng mã: ' + ', '.join(sorted({encoding.NAMES[e] for e in core.ENC.values()}))], False
     if is_pdf: pages = core.render(data, 3)
     else: pages = [ImageOps.exif_transpose(f.copy()).convert('RGB') for f in ImageSequence.Iterator(Image.open(io.BytesIO(data)))]
     return scan.analyze(pages), [], True
@@ -28,12 +28,17 @@ with st.sidebar:
     halved = st.checkbox('Chia đôi mỗi dòng nhạc (cho chữ rất to)')
     force = st.checkbox('Đọc như ảnh quét (dùng khi PDF ra sai)')
 
+c3, c4, c5 = st.columns(3)
+show = c3.checkbox('Hiện hợp âm', True)
+style = c4.selectbox('Gợi ý hợp âm theo phong cách', chords.STYLES, disabled=not show)
+enc_name = c5.selectbox('Bảng mã lời', ['Tự động', 'Unicode', 'VNI', 'TCVN3 (.Vn)'])
+enc = {v: k for k, v in encoding.NAMES.items()}.get(enc_name)
 c1, c2 = st.columns(2)
 music = c1.slider('Cỡ dòng nhạc + nốt (%)', 50, 100, 100, 5)
 textsize = c2.slider('Cỡ chữ lời (pt)', 18, 54, 34)
 
 try:
-    systems, header, scanned = load(up.getvalue(), up.name.lower().endswith('.pdf'), force)
+    systems, header, scanned = load(up.getvalue(), up.name.lower().endswith('.pdf'), force, enc)
     if not systems:
         st.error('Không tìm thấy khuông nhạc. Hãy dùng file rõ, thẳng và đủ lớn.'); st.stop()
     if header: st.caption('Chữ đầu trang trong file gốc: ' + ' | '.join(header))
@@ -53,7 +58,14 @@ try:
     systems, warns = core.align.apply_table(systems, info, edited)
     for w in warns: st.warning(w)
     if halved: systems = halve.halve(systems)
-    pdf, size = core.build(systems, title, sub, author, per, textsize, blue, music/100)
+    pdf, size = core.build(systems, title, sub, author, per, textsize, blue, music/100, style, show)
+    names = [g[4] for s in systems for g in s.get('chords', [])]
+    if show and style != 'Giữ nguyên' and names:
+        key = chords.key_of(names)
+        changes = sorted({f'{n} → {chords.restyle(n, key, style)}' for n in names if chords.restyle(n, key, style) != n})
+        st.caption('Hợp âm thay đổi (gợi ý, hãy đàn thử): ' + (', '.join(changes) or 'không có'))
+    if scanned and (not show or style != 'Giữ nguyên'):
+        st.warning('File quét: hợp âm nằm trong ảnh nên không ẩn hay đổi được.')
 except Exception as e:
     st.error('Không xử lý được file này.'); st.exception(e); st.stop()
 

@@ -6,7 +6,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.utils import ImageReader
 from vni import uni
-import align
+import align, chords, encoding
 
 def _font(n):
     here = Path(__file__).parent
@@ -22,6 +22,7 @@ W, H, M = 1152, 648, 18
 MUSIC = re.compile('Anastasia|Maestro|Petrucci|Opus|Bravura|Leland|MScore|Sonata|Jazz', re.I)
 CHORD = re.compile(r'^([A-G][#b♯♭]?(m|maj|min|sus|dim|aug|add)?\d*(/[A-G][#b♯♭]?)?|\d)$')
 
+ENC = {}
 VNIF = set()   # font dùng mã VNI, nhận theo nội dung khi tên font không ghi VNI
 
 def sniff(pages):
@@ -68,16 +69,18 @@ def words_of(page, keep):
         out = []
         for w in ws:
             t = ''.join(c['text'] for c in w); f = w[0]['fontname']
-            out.append((uni(t) if f in VNIF else t, w[0]['x0'], w[-1]['x1'], 'Italic' in f))
+            out.append((encoding.decode(t, ENC.get(f, 'uni'), f), w[0]['x0'], w[-1]['x1'], 'Italic' in f))
         if out: yield l[0]['top'], l[0]['bottom'], out
 
-def analyze(data):
+def analyze(data, enc=None):
     """Return (systems, header lines). Vector systems carry a source page; scans carry an image."""
     systems, header = [], []
     src = pikepdf.open(io.BytesIO(data))
     with pdfplumber.open(io.BytesIO(data)) as pl:
         music, vni_ = sniff(pl.pages)
-        VNIF.update(vni_)
+        ENC.clear()
+        for f in {c['fontname'] for p in pl.pages for c in p.chars}-music:
+            ENC[f] = enc or encoding.detect(f, ''.join(c['text'] for p in pl.pages for c in p.chars if c['fontname'] == f))
         vector = bool(music)
         if not vector: return [], []
         for n, page in enumerate(pl.pages):
@@ -96,12 +99,29 @@ def analyze(data):
                 if op in ('Tj', 'TJ', "'", '"') and not (font in music or font in chordf): continue
                 if op == 'w' and float(ins.operands[0]) < 3:
                     ins = pikepdf.ContentStreamInstruction([float(ins.operands[0])*1.7], ins.operator)
+                if op in ('rg', 'g', 'k', 'sc', 'scn', 'RG', 'G', 'K', 'SC', 'SCN'):      # đổi mọi màu sang đen, giữ nền trắng
+                    v = [float(x) for x in ins.operands if not isinstance(x, pikepdf.Name)]
+                    white = v and (max(v) < .02 if op in 'kK' else min(v) > .98)
+                    if not white:
+                        ins = pikepdf.ContentStreamInstruction([0], pikepdf.Operator('G' if op.isupper() else 'g'))
                 keep.append(ins)
             pg.Contents = src.make_stream(pikepdf.unparse_content_stream(keep))
             buf = io.BytesIO(); one = pikepdf.new(); one.pages.append(pg); one.save(buf)
             found = bands(render(buf.getvalue())[0], 2)
             lines = list(words_of(page, lambda c: c['fontname'] not in music and c['fontname'] not in chordf))
             if found and n == 0: header += [' '.join(w[0] for w in ws) for t, b, ws in lines if b < found[0][0]]
+            ch = []                                        # hợp âm: gom ký tự theo vị trí ngang
+            for c in sorted((c for c in page.chars if c['fontname'] in chordf), key=lambda c: c['x0']):
+                g = next((g for g in ch if -2 < c['x0']-g[1] < 2 and abs(c['top']-g[2]) < 8), None)
+                if g: g[1] = c['x1']; g[2] = min(g[2], c['top']); g[3] = max(g[3], c['bottom']); g[4] += c['text']
+                else: ch.append([c['x0'], c['x1'], c['top'], c['bottom'], c['text']])
+            for g in ch:                                   # dấu giáng/thăng vẽ bằng font nhạc
+                for c in page.chars:
+                    if c['fontname'] in music and c['text'] in 'b#679' and -1 < c['x0']-g[1] < 3 and abs(c['bottom']-g[3]) < 12:
+                        g[1] = c['x1']; g[4] = g[4][0]+c['text']+g[4][1:] if c['text'] in 'b#' else g[4]+c['text']
+            for g in [g for g in ch if g[4].isdigit()]:   # số mũ đứng riêng: gộp vào hợp âm bên trái
+                p_ = next((p for p in ch if p is not g and not p[4].isdigit() and -3 < g[0]-p[1] < 7 and abs(g[2]-p[2]) < 14), None)
+                if p_: p_[1] = max(p_[1], g[1]); p_[4] += g[4]; ch.remove(g)
             for i, (t, b, x0, x1) in enumerate(found):
                 nxt = found[i+1][0] if i+1 < len(found) else float(page.height)
                 rows, volta, inner = [], [], []
@@ -110,7 +130,7 @@ def analyze(data):
                     if nums and t-3 < bot < b: volta += [(w[0], w[1], bot) for w in ws]
                     elif t+8 < (top+bot)/2 < b-8 and sum(any(ch.isalpha() for ch in w[0]) for w in ws) >= 1: rows.append(ws); inner.append((top, bot))  # khóa đôi: lời giữa hai khuông
                     elif b-3 < (top+bot)/2 < nxt and not nums: rows.append(ws)
-                systems.append({'pdf': buf.getvalue(), 't': t-2, 'b': b+1, 'x0': x0, 'x1': x1,
+                systems.append({'chords': [g for g in ch if t-4 < (g[2]+g[3])/2 < b], 'pdf': buf.getvalue(), 't': t-2, 'b': b+1, 'x0': x0, 'x1': x1,
                                 'ph': float(page.height), 'rows': rows, 'volta': volta,
                                 'cut': (min(a for a, _ in inner)+.5, max(z for _, z in inner)+2.5) if inner else None})
     if sum(bool(s['rows']) for s in systems) < len(systems)/2: return [], []   # không lấy được lời: xử lý như bản quét, tránh mất chữ
@@ -136,7 +156,7 @@ def sections(systems, per):
         if tail: out.append(tail)
     return out
 
-def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0):
+def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0, chord='Giữ nguyên', show_chords=True):
     """maxsize: cỡ chữ lời (pt). music: cỡ nốt, 1.0 = lớn nhất; khoảng cách nốt tự giãn theo lời."""
     vec = [s for s in systems if 'pdf' in s]
     X0 = min(s['x0'] for s in vec) if vec else 0
@@ -159,6 +179,7 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0):
         size -= .5
     lh = size*1.05
     profs, staffs = {}, {}
+    key = chords.key_of([g[4] for s in systems for g in s.get('chords', [])])
     def layout(i):
         s = systems[i]
         if 'img' in s:
@@ -223,6 +244,13 @@ def build(systems, title, sub, author, per=0, maxsize=36, blue=True, music=1.0):
                     for ys, th in staffs[i]:
                         if a <= ys <= z:
                             c.setLineWidth(th*k); c.line(parts[0][2], top-(ys-a)*k, parts[-1][2]+parts[-1][3], top-(ys-a)*k)
+                if not show_chords or chord != 'Giữ nguyên':
+                    for a0, a1, tp, bt, nm in s['chords']:
+                        cx, base = f(a0), y-(bt-s['t'])*k
+                        c.setFillGray(1); c.rect(cx-1.5, base-1, max((a1-a0)*k, sw(chords.restyle(nm, key, chord), 'B', max(12, (bt-tp)*k*.95)) if show_chords else 0)+3, (bt-tp)*k+2+3*k, stroke=0, fill=1)
+                        if show_chords:
+                            c.setFillGray(0); c.setFont('B', max(12, (bt-tp)*k*.95))
+                            c.drawString(cx, base+(bt-tp)*k*.18, chords.restyle(nm, key, chord).replace('♭', 'b'))
                 c.setFillGray(0); c.setFont('B', 20*music)
                 for t, x, bot in s['volta']:
                     c.drawString(f(x), (low-(bot-3-c1)*k) if s['cut'] and bot > c1 else y-(bot-3-s['t'])*k, t)
