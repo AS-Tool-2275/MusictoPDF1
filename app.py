@@ -65,7 +65,7 @@ try:
         elif scanned and home == 'Tự đoán':
             st.warning('File ảnh hoặc bản quét: hãy chọn Hợp âm chủ để app điền các hợp âm còn lại.')
         else:
-            systems, key_name = autochord.fill(systems, None if home == 'Tự đoán' else home)
+            systems, key_name = autochord.fill(systems, None if home == 'Tự đoán' else home, gospel=style == 'Gospel')
             st.warning(f'Hợp âm do app đoán (giọng {key_name}). Người đàn cần kiểm tra.' if key_name else 'Không đọc được nốt.')
     if halved: systems = halve.halve(systems)
     pdf, size = core.build(systems, title, sub, author, per, textsize, blue, music/100, style, show)
