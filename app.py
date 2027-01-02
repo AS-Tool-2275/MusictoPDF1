@@ -1,7 +1,7 @@
 import io
 import streamlit as st
 from PIL import Image, ImageOps, ImageSequence
-import core, scan, halve, chords, encoding, autochord
+import core, scan, halve, chords, encoding, autochord, spelling
 
 st.set_page_config(page_title='ScoreFlow 2027', layout='wide')
 st.title('ScoreFlow 2027')
@@ -50,13 +50,16 @@ try:
     for sy in systems:
         span = sy['img'].width if 'img' in sy else sy['x1']-sy['x0']
         info.append(core.align.slot_text(sy['rows'], .016*span))
-    table = [{'_id': f'{i}.{j}', 'Dòng nhạc': i+1, 'Dòng lời': j+1, 'Lời (sửa tại đây)': t}
+    table = [{'_id': f'{i}.{j}', 'Dòng nhạc': i+1, 'Dòng lời': j+1, 'Lời (sửa tại đây)': t,
+              'Cần xem lại': ', '.join(spelling.suspects(t))}
              for i, (texts, _) in enumerate(info) for j, t in enumerate(texts)]
+    bad = sum(bool(r['Cần xem lại']) for r in table)
+    if bad: st.warning(f'{bad} dòng lời có tiếng lạ (cột "Cần xem lại"). Tên riêng, tiếng Latin cũng bị đánh dấu.')
     with st.expander('Sửa lời và vị trí chữ theo nốt', expanded=scanned):
         st.caption("Mỗi chữ hoặc '_' ứng với một nốt. Thêm dòng: bấm + ở cuối bảng, nhập số Dòng nhạc và Dòng lời "
                    "(ví dụ 1.5 để chèn giữa dòng 1 và 2). Xóa dòng: đánh dấu ô bên trái rồi bấm biểu tượng thùng rác. "
                    "Muốn chừa một dòng trống thì để trống phần lời.")
-        edited = st.data_editor(table, num_rows='dynamic', column_config={'_id': None}, key=up.name+str(force))
+        edited = st.data_editor(table, num_rows='dynamic', column_config={'_id': None}, disabled=['Cần xem lại'], key=up.name+str(force))
     systems, warns = core.align.apply_table(systems, info, edited)
     for w in warns: st.warning(w)
     if auto and show:
